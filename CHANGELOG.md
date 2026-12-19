@@ -24,3 +24,39 @@ All notable stage milestones and architectural updates for this project are reco
 - `uv run python scripts/seed_db.py` — passed (6 DuckDB tables + 2 CSVs)
 - `uv run pytest -v` — 22 passed, 0 failed
 - `uv run ruff check app scripts tests` — All checks passed
+
+## [2026-12-18] — Stage 2: Database Warehouse Layer & Deterministic SQL Guardrails
+**Why:** Replace CSV-only data access with a live DuckDB/PostgreSQL warehouse layer, enable dynamic schema discovery/profiling and SQL-to-Parquet materialization, and move SQL/schema/temporal-join safety from probabilistic LLM prompts into deterministic `sqlglot` AST guardrails wired into ADK's `before_tool_callback`.
+
+### Key Changes
+- **Dependencies & Postgres Profile:** Added `sqlglot>=26.0` (optional `postgres` extra with `psycopg[binary]>=3.2`), synced `requirements.txt`, added `get_database_url()` in `app/config.py`, updated `.env.example`, and added optional `docker-compose.yml` (`postgres:16-alpine`).
+- **Warehouse Layer (`app/db/`):** Added `DuckDBConnector` (default, read-only queries with `SET enable_external_access = false`, safe CSV ingestion protecting `CORE_PROTECTED_TABLES`) and optional `PostgresConnector` (`SET TRANSACTION READ ONLY` + `statement_timeout = 10s`), plus `app/db/README.md`.
+- **SQL Guardrails (`app/guardrails/`):** Added `validate_sql()` (`sqlglot` AST validation: single read-only `SELECT`/`WITH`/set op, DDL/DML & external I/O function blocking, live schema table/column verification, and `legacy_leads_2020` temporal join governance) and `sql_guardrail_callback()` logging audit entries into `tool_context.state["guardrail_events"]`.
+- **Agent & Tool Wiring:** Added `list_tables`, `describe_table`, `profile_column`, `materialize_query_to_parquet`, and `ingest_csv_to_table` to `data_engineer`, attached `before_tool_callback=sql_guardrail_callback`, updated `stats_agent`'s `load_parquet()` to also read live warehouse tables directly, and updated agent instructions dynamically while keeping `ADK_MODEL` unchanged.
+- **Tests & Docs:** Added `tests/unit/test_sql_guardrail.py` and `tests/unit/test_db_layer.py`, updated existing unit tests (54 total), and updated `AGENTS.md`.
+
+### Verification
+- `git push origin main` — pushed Stage 1 (`a52c7d7`)
+- `uv sync` — passed (`sqlglot==30.41.0`, `google-adk==1.32.0`)
+- `uv run python scripts/seed_db.py` — passed (6 DuckDB tables + 2 CSVs)
+- `uv run pytest -v` — 54 passed, 0 failed
+- `uv run ruff check app scripts tests` — All checks passed
+
+## [2026-12-18] — Stage 3: ADK 2.0 Graph Workflow, `SkillToolset`, Plotly Artifacts & README
+**Why:** Replace the bypassed Supervisor → Sub-Agent → Critic transfer loop with a compile-time-validated ADK 2.0 Graph `Workflow` with bounded retries (`MAX_RETRIES = 2`), adopt progressive-disclosure `SkillToolset` playbooks, persist interactive Plotly chart artifacts, and provide a current root `README.md`.
+
+### Key Changes
+- **ADK 2.0 & Plotly Upgrade:** Upgraded `google-adk>=2.0.0` (installed `2.17.1`) and added `plotly>=6.0` (installed `7.2.0`) in `pyproject.toml` and `requirements.txt`.
+- **Graph Workflow & Schemas (`app/analysis_agent/workflow.py`, `schemas.py`, `agent.py`):** Implemented `AnalysisPlan` and `VerificationVerdict` Pydantic schemas, `prepare_context`, `planner_agent`, `route_plan` (2-tuple dict conditional edges), distinct `data_engineer_agent` / `data_engineer_prep_agent` nodes, `stats_agent`, `prepare_verification`, `verifier_agent`, bounded `verification_gate` (`MAX_RETRIES = 2`), and `finalize_response` (emitting both UI `Content` and `output` events).
+- **Progressive-Disclosure Skills (`app/analysis_agent/skills/`, `skills_loader.py`):** Added 4 lazy-loaded `SKILL.md` playbooks (`sql-analytics`, `time-series-forecasting`, `classification-modeling`, `anomaly-root-cause`) wired into `data_engineer` and `stats_agent` via `SkillToolset`.
+- **Plotly Chart Artifacts (`app/analysis_agent/stats_agent/viz_tools.py`):** Added `plot_forecast_chart`, `plot_anomaly_timeline`, `plot_cohort_heatmap`, and `plot_feature_importance`, persisted via `tool_context.save_artifact(...)` and mirrored to `_sandbox/artifacts/`.
+- **Agent & Guardrail Updates:** Updated `app/guardrails/callbacks.py` to ADK 2.0 unified `Context`, retired manual Runner-in-a-tool `invoke_critic_agent`, and updated `ADK_MODEL` unchanged.
+- **Tests & Docs:** Added `tests/unit/test_workflow_graph.py` (direct node + deterministic `InMemoryRunner` happy-path, retry, and cap tests) and `tests/unit/test_skills_and_viz.py`; expanded `tests/unit/test_stats_tools.py` to verify all 22 `FunctionTool` declarations; created root `README.md` and updated `AGENTS.md` and `ROADMAP.md`.
+
+### Verification
+- `uv sync` — passed (`google-adk==2.17.1`, `plotly==7.2.0`)
+- `uv run python scripts/seed_db.py` — passed (6 DuckDB tables + 2 CSVs)
+- `uv run pytest -v` — 62 passed, 0 failed
+- `uv run ruff check app scripts tests` — All checks passed
+
+

@@ -1,7 +1,7 @@
 [project]
 name = "adk-stats-agent-demo-v2"
 version = "0.1.0"
-description = "Native ADK Multi-Agent Statistical Analysis System"
+description = "Native ADK 2.0 Multi-Agent Data Engineering and Statistical Analysis System"
 requires-python = ">=3.11"
 dependencies = [
     "pandas",
@@ -12,9 +12,16 @@ dependencies = [
     "scipy",
     "pyarrow",
     "fastparquet",
-    "google-adk>=1.0.0,<2.0.0",
+    "google-adk>=2.0.0",
     "python-dotenv",
     "duckdb>=1.5.2",
+    "sqlglot>=26.0",
+    "plotly>=6.0",
+]
+
+[project.optional-dependencies]
+postgres = [
+    "psycopg[binary]>=3.2",
 ]
 
 [dependency-groups]

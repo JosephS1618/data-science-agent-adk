@@ -6,6 +6,8 @@ xgboost
 scipy
 pyarrow
 fastparquet
-google-adk>=1.0.0,<2.0.0
+google-adk>=2.0.0
 python-dotenv
 duckdb>=1.5.2
+sqlglot>=26.0
+plotly>=6.0

@@ -248,12 +248,22 @@ def test_cohort_retention_matrix_custom_entity_col(sandbox: Path):
 
 
 def test_all_adk_tool_declarations_and_root_agent_import():
-    from app.analysis_agent.agent import root_agent
+    from google.adk.workflow import Workflow
 
-    assert root_agent is not None
+    from app.analysis_agent.agent import root_agent
+    from app.analysis_agent.data_engineer.agent import data_engineer_agent
+    from app.analysis_agent.stats_agent import viz_tools
+
+    assert isinstance(root_agent, Workflow)
+    assert data_engineer_agent.before_tool_callback is not None
     all_tools = [
+        de_tools.list_tables,
+        de_tools.describe_table,
+        de_tools.profile_column,
         de_tools.clean_datasets,
         de_tools.execute_sql_query,
+        de_tools.materialize_query_to_parquet,
+        de_tools.ingest_csv_to_table,
         st_tools.forecast_time_series,
         st_tools.predict_probability,
         st_tools.cluster_entities,
@@ -265,6 +275,10 @@ def test_all_adk_tool_declarations_and_root_agent_import():
         st_tools.calculate_correlation_matrix,
         st_tools.run_linear_regression,
         st_tools.generate_cohort_retention_matrix,
+        viz_tools.plot_forecast_chart,
+        viz_tools.plot_anomaly_timeline,
+        viz_tools.plot_cohort_heatmap,
+        viz_tools.plot_feature_importance,
     ]
     for fn in all_tools:
         tool = FunctionTool(func=fn)
