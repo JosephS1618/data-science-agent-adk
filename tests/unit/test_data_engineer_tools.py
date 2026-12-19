@@ -3,8 +3,8 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from app.analysis_agent.config import MAX_SQL_ROWS
 from app.analysis_agent.data_engineer.tools import clean_datasets, execute_sql_query
+from app.config import MAX_SQL_ROWS
 from scripts.seed_db import seed_all
 
 
@@ -14,6 +14,8 @@ def seeded_sandbox(monkeypatch, tmp_path: Path) -> Path:
     db_path = tmp_path / "warehouse.duckdb"
     seed_all(db_path=db_path, sandbox_dir=sandbox_dir)
     monkeypatch.setenv("SANDBOX_DIR", str(sandbox_dir))
+    monkeypatch.setenv("DATA_DB_PATH", str(db_path))
+    monkeypatch.delenv("DATABASE_URL", raising=False)
     return sandbox_dir
 
 
@@ -43,11 +45,9 @@ def test_clean_datasets_missing_files_returns_error(monkeypatch, tmp_path: Path)
 
 
 def test_execute_sql_query_valid_and_truncation(seeded_sandbox: Path):
-    assert clean_datasets()["status"] == "success"
-
-    agg = execute_sql_query("SELECT COUNT(*) AS n FROM transactions")
+    agg = execute_sql_query("SELECT COUNT(*) AS n FROM orders")
     assert "error" not in agg
-    assert agg["results"][0]["n"] == 365
+    assert agg["results"][0]["n"] > 1000
     assert agg["truncated"] is False
 
     # customers has 1000 rows, exceeding MAX_SQL_ROWS (500)
@@ -61,23 +61,28 @@ def test_execute_sql_query_valid_and_truncation(seeded_sandbox: Path):
 @pytest.mark.parametrize(
     "bad_query",
     [
-        "DROP TABLE transactions",
+        "DROP TABLE orders",
         "DELETE FROM customers WHERE 1=1",
-        "INSERT INTO transactions VALUES (1)",
+        "INSERT INTO orders (order_id) VALUES ('x')",
         "COPY customers TO '/tmp/leak.csv'",
         "CREATE TABLE evil AS SELECT 1",
     ],
 )
 def test_execute_sql_query_rejects_ddl_dml(seeded_sandbox: Path, bad_query: str):
-    assert clean_datasets()["status"] == "success"
     result = execute_sql_query(bad_query)
+    assert result.get("status") == "blocked_by_guardrail"
     assert "error" in result
 
 
-def test_execute_sql_query_blocks_external_file_access(seeded_sandbox: Path):
-    assert clean_datasets()["status"] == "success"
+def test_execute_sql_query_blocks_external_file_and_temporal_join(seeded_sandbox: Path):
     secret = seeded_sandbox / "secret.csv"
     secret.write_text("col\nsecret_value\n", encoding="utf-8")
 
-    result = execute_sql_query(f"SELECT * FROM read_csv('{secret}')")
-    assert "error" in result
+    ext_res = execute_sql_query(f"SELECT * FROM read_csv('{secret}')")
+    assert ext_res.get("status") == "blocked_by_guardrail"
+
+    join_res = execute_sql_query(
+        "SELECT * FROM orders o JOIN legacy_leads_2020 l ON o.order_id = l.lead_id"
+    )
+    assert join_res.get("status") == "blocked_by_guardrail"
+    assert "temporal governance" in join_res["error"].lower()

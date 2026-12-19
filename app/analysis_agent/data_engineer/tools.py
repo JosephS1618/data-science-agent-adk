@@ -1,28 +1,63 @@
-import os
-import re
+"""Data engineering tools backed by the live warehouse connector and SQL guardrails."""
 
-import duckdb
+import os
+
 import pandas as pd
 
-from ..config import MAX_SQL_ROWS, get_sandbox_dir
-
-_FORBIDDEN_SQL_PATTERN = re.compile(
-    r"\b(DROP|DELETE|INSERT|UPDATE|ALTER|CREATE|ATTACH|DETACH|COPY|EXPORT|PRAGMA|CALL)\b",
-    re.IGNORECASE,
-)
+from app.config import get_sandbox_dir
+from app.db import get_connector
+from app.guardrails import validate_sql
 
 
-def _strip_sql_comments(sql: str) -> str:
-    """Remove single-line and block SQL comments prior to keyword validation."""
-    without_block = re.sub(r"/\*.*?\*/", " ", sql, flags=re.DOTALL)
-    return re.sub(r"--[^\n]*", " ", without_block)
+def list_tables() -> dict:
+    """Lists all tables in the connected warehouse with row counts and column counts.
+
+    Returns:
+        Dictionary with status and a list of table summaries.
+    """
+    try:
+        tables = get_connector().list_tables()
+        return {"status": "success", "tables": tables}
+    except Exception as e:  # noqa: BLE001 - return structured error to the LLM
+        return {"error": str(e)}
+
+
+def describe_table(table_name: str) -> dict:
+    """Returns schema metadata (column names, types, nullability) and 3 sample rows for a table.
+
+    Args:
+        table_name: Name of the warehouse table to inspect.
+
+    Returns:
+        Dictionary with table_name, row_count, columns, and sample_rows.
+    """
+    try:
+        return get_connector().describe_table(table_name)
+    except Exception as e:  # noqa: BLE001 - return structured error to the LLM
+        return {"error": str(e)}
+
+
+def profile_column(table_name: str, column_name: str) -> dict:
+    """Profiles null rate, distinct count, and summary statistics for one warehouse column.
+
+    Args:
+        table_name: Name of the warehouse table.
+        column_name: Name of the column to profile.
+
+    Returns:
+        Dictionary with dtype, null_count, null_pct, distinct_count, and type-specific stats.
+    """
+    try:
+        return get_connector().profile_column(table_name, column_name)
+    except Exception as e:  # noqa: BLE001 - return structured error to the LLM
+        return {"error": str(e)}
 
 
 def clean_datasets(
     transaction_filename: str = "sample.csv",
     customer_filename: str = "customers-1000.csv",
 ) -> dict:
-    """Cleans and normalizes transaction and customer CSVs into Parquet files in the sandbox.
+    """Cleans and normalizes legacy transaction and customer CSVs into Parquet files in the sandbox.
 
     Args:
         transaction_filename: Name of the transaction CSV file inside the sandbox directory.
@@ -87,78 +122,73 @@ def clean_datasets(
 
 
 def execute_sql_query(query: str) -> dict:
-    """Executes a read-only SQL query against the cleaned Parquet tables in DuckDB.
+    """Executes a validated read-only SQL query against the live data warehouse.
 
-    Two tables are available: `transactions` and `customers`.
-    Results are capped at 500 rows for safe model context usage.
+    All queries are AST-validated by sqlglot (read-only SELECT/WITH only, no external I/O,
+    live schema check, and temporal join governance). Results are capped at 500 rows.
 
     Args:
         query: A read-only SELECT or WITH SQL statement.
 
     Returns:
-        Dictionary with query results, row_count, returned_rows, and truncation flag.
+        Dictionary with results, columns, row_count, returned_rows, and truncated flag.
     """
-    if not query or not query.strip():
-        return {"error": "SQL query must not be empty."}
-
-    stripped = _strip_sql_comments(query).strip()
-    match = _FORBIDDEN_SQL_PATTERN.search(stripped)
-    if match:
-        return {
-            "error": (
-                f"Rejected unsafe SQL statement containing forbidden keyword '{match.group(1)}'. "
-                "Only read-only SELECT/WITH queries are allowed."
-            )
-        }
-
-    if not re.match(r"^(SELECT|WITH)\b", stripped, re.IGNORECASE):
-        return {"error": "Only read-only SELECT or WITH queries are permitted."}
-
-    sandbox_dir = get_sandbox_dir()
-    trans_path = sandbox_dir / "clean_sample.parquet"
-    cust_path = sandbox_dir / "clean_customers.parquet"
-
-    if not trans_path.exists() and not cust_path.exists():
-        return {
-            "error": (
-                f"No cleaned Parquet files found in {sandbox_dir}. "
-                "Run `clean_datasets` first."
-            )
-        }
-
-    conn = duckdb.connect(database=":memory:")
     try:
-        # Materialize temp tables before disabling external access so queries stay sandboxed.
-        if trans_path.exists():
-            conn.execute(
-                "CREATE TEMP TABLE transactions AS SELECT * FROM read_parquet(?)",
-                [str(trans_path)],
-            )
-        if cust_path.exists():
-            conn.execute(
-                "CREATE TEMP TABLE customers AS SELECT * FROM read_parquet(?)",
-                [str(cust_path)],
-            )
-
-        conn.execute("SET enable_external_access = false")
-
-        result = conn.execute(query).fetchdf()
-        total_rows = len(result)
-        truncated = total_rows > MAX_SQL_ROWS
-        preview = result.head(MAX_SQL_ROWS).copy()
-
-        for col in preview.select_dtypes(include=["datetime", "datetimetz"]).columns:
-            preview[col] = preview[col].astype(str).replace("NaT", None)
-        preview = preview.where(pd.notnull(preview), None)
-
-        records = preview.to_dict(orient="records")
-        return {
-            "results": records,
-            "row_count": total_rows,
-            "returned_rows": len(records),
-            "truncated": truncated,
-        }
-    except Exception as e:  # noqa: BLE001 - return structured error to the LLM instead of crashing
+        connector = get_connector()
+        schema_map = connector.get_schema_map()
+        validation = validate_sql(query, schema_map=schema_map)
+        if not validation.allowed:
+            return {
+                "status": "blocked_by_guardrail",
+                "error": validation.reason,
+                "tables_referenced": validation.tables_referenced,
+            }
+        return connector.execute_readonly_sql(query)
+    except Exception as e:  # noqa: BLE001 - return structured error to the LLM
         return {"error": str(e)}
-    finally:
-        conn.close()
+
+
+def materialize_query_to_parquet(query: str, output_name: str) -> dict:
+    """Executes a validated read-only SQL query and saves the full result as a sandbox Parquet file.
+
+    Use this to prepare joined, filtered, or aggregated feature tables for `stats_agent` modeling
+    without truncating at the 500-row LLM preview limit.
+
+    Args:
+        query: A read-only SELECT or WITH SQL statement.
+        output_name: Target filename (e.g. 'daily_revenue_marketing.parquet').
+
+    Returns:
+        Dictionary with status, filename, filepath, row_count, and columns.
+    """
+    try:
+        connector = get_connector()
+        schema_map = connector.get_schema_map()
+        validation = validate_sql(query, schema_map=schema_map)
+        if not validation.allowed:
+            return {
+                "status": "blocked_by_guardrail",
+                "error": validation.reason,
+                "tables_referenced": validation.tables_referenced,
+            }
+        return connector.export_query_to_parquet(query, output_name)
+    except Exception as e:  # noqa: BLE001 - return structured error to the LLM
+        return {"error": str(e)}
+
+
+def ingest_csv_to_table(csv_filename: str, table_name: str) -> dict:
+    """Loads a CSV from the sandbox into a new table in the local DuckDB warehouse.
+
+    Protected core warehouse tables cannot be overwritten.
+
+    Args:
+        csv_filename: Name of the CSV file inside the sandbox directory.
+        table_name: Desired alphanumeric/underscore table name.
+
+    Returns:
+        Dictionary with status, table_name, row_count, and columns.
+    """
+    try:
+        return get_connector().ingest_csv_to_table(csv_filename, table_name)
+    except Exception as e:  # noqa: BLE001 - return structured error to the LLM
+        return {"status": "error", "error": str(e)}

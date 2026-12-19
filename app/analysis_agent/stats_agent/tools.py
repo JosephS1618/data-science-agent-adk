@@ -31,7 +31,8 @@ from statsmodels.tsa.arima.model import ARIMA
 from statsmodels.tsa.holtwinters import ExponentialSmoothing
 from statsmodels.tsa.stattools import adfuller
 
-from ..config import get_sandbox_dir
+from app.config import get_sandbox_dir
+from app.db import get_connector
 
 logger = logging.getLogger(__name__)
 
@@ -42,29 +43,45 @@ _ID_PII_PATTERN = re.compile(
 
 
 def load_parquet(filepath: str) -> pd.DataFrame:
-    """Safely load a Parquet file from the configured sandbox directory."""
+    """Load a dataset from a sandbox Parquet file or directly from a live warehouse table."""
     sandbox_dir = get_sandbox_dir()
     basename = os.path.basename(filepath)
 
-    # Auto-correct if a caller passes the raw CSV filename
-    if basename.endswith(".csv"):
-        basename = basename.replace(".csv", ".parquet")
-        if not basename.startswith("clean_"):
-            basename = "clean_" + basename
+    # 1. Exact sandbox Parquet match (or .csv -> clean_*.parquet auto-correction)
+    candidate_name = basename
+    if candidate_name.endswith(".csv"):
+        candidate_name = candidate_name.replace(".csv", ".parquet")
+        if not candidate_name.startswith("clean_"):
+            candidate_name = "clean_" + candidate_name
 
-    actual_path = sandbox_dir / basename
-    if not actual_path.exists():
-        raise FileNotFoundError(
-            f"File {basename} not found in sandbox ({sandbox_dir}). "
-            "Run `clean_datasets` first or verify the filename."
-        )
+    actual_path = sandbox_dir / candidate_name
+    if actual_path.exists():
+        try:
+            return pd.read_parquet(actual_path)
+        except Exception as e:
+            raise ValueError(
+                f"Failed to read {candidate_name} as parquet. Is it a valid Parquet file? Error: {e}"
+            ) from e
 
+    # 2. Direct live warehouse table read (e.g. "orders", "customers", "marketing_spend")
+    table_candidate = basename.removesuffix(".parquet").strip().lower()
+    available_tables: list[str] = []
     try:
-        return pd.read_parquet(actual_path)
-    except Exception as e:
-        raise ValueError(
-            f"Failed to read {basename} as parquet. Is it a valid Parquet file? Error: {e}"
-        ) from e
+        connector = get_connector()
+        schema_map = connector.get_schema_map()
+        available_tables = sorted(schema_map)
+        if table_candidate in schema_map:
+            quoted = '"' + table_candidate.replace('"', '""') + '"'
+            return connector.query_dataframe(f"SELECT * FROM {quoted}")
+    except FileNotFoundError:
+        pass
+
+    sandbox_files = sorted(p.name for p in sandbox_dir.glob("*.parquet"))
+    raise FileNotFoundError(
+        f"Dataset '{filepath}' not found as a sandbox Parquet file or warehouse table. "
+        f"Available warehouse tables: {available_tables}. "
+        f"Available sandbox Parquet files: {sandbox_files}."
+    )
 
 
 def _detect_date_col(df: pd.DataFrame) -> str | None:

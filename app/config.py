@@ -20,3 +20,9 @@ def get_db_path() -> Path:
     db_path = Path(os.getenv("DATA_DB_PATH", "./data/warehouse.duckdb")).expanduser().resolve()
     db_path.parent.mkdir(parents=True, exist_ok=True)
     return db_path
+
+
+def get_database_url() -> str | None:
+    """Return optional PostgreSQL SQLAlchemy URL from DATABASE_URL, or None if unset."""
+    raw = os.getenv("DATABASE_URL", "").strip()
+    return raw or None
