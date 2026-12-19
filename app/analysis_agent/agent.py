@@ -1,11 +1,12 @@
 import os
+
 from google.adk.agents import Agent
+
+from .critic_agent.tools import invoke_critic_agent
 
 # Import sub-agents from their dedicated folders
 from .data_engineer.agent import data_engineer_agent
 from .stats_agent.agent import stats_agent
-from .critic_agent.agent import critic_agent
-from .critic_agent.tools import invoke_critic_agent
 
 MODEL = os.getenv("ADK_MODEL", "gemini-2.0-flash")
 

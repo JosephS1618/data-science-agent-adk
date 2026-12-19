@@ -157,5 +157,7 @@ Thumbs.db
 .adk/
 **/.adk/
 _sandbox/
+data/*.duckdb
+data/*.duckdb.wal
 .idea/
 .vscode/

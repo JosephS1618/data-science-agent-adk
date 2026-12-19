@@ -1,17 +1,19 @@
 import os
+
 from google.adk.agents import Agent
+
 from .tools import (
-    forecast_time_series,
-    predict_probability,
-    cluster_entities,
-    calculate_rfm_scores,
-    detect_anomalies_isolation_forest,
-    calculate_z_scores,
-    extract_topics,
-    get_top_ngrams,
     calculate_correlation_matrix,
+    calculate_rfm_scores,
+    calculate_z_scores,
+    cluster_entities,
+    detect_anomalies_isolation_forest,
+    extract_topics,
+    forecast_time_series,
+    generate_cohort_retention_matrix,
+    get_top_ngrams,
+    predict_probability,
     run_linear_regression,
-    generate_cohort_retention_matrix
 )
 
 MODEL = os.getenv("ADK_MODEL", "gemini-2.0-flash")
@@ -43,6 +45,7 @@ Your final response to the Root Agent MUST explicitly name the exact Python tool
 stats_agent = Agent(
     model=MODEL,
     name="stats_agent",
+    description="Runs backtested forecasting, ML classification, clustering, RFM, anomaly detection, NLP, correlation, regression, and cohort retention analysis.",
     instruction=stats_agent_instruction,
     tools=[
         forecast_time_series,

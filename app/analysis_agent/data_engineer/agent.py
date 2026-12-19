@@ -1,5 +1,7 @@
 import os
+
 from google.adk.agents import Agent
+
 from .tools import clean_datasets, execute_sql_query
 
 MODEL = os.getenv("ADK_MODEL", "gemini-2.0-flash")
@@ -27,6 +29,7 @@ When requested to manipulate or query data (e.g. GROUP BY, COUNT, filtering):
 data_engineer_agent = Agent(
     model=MODEL,
     name="data_engineer_agent",
+    description="Cleans raw CSV datasets into Parquet and executes read-only DuckDB SQL queries.",
     instruction=data_engineer_instruction,
     tools=[clean_datasets, execute_sql_query]
 )

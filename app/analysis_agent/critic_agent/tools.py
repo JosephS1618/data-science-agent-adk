@@ -1,7 +1,9 @@
 import uuid
+
 from google.adk.runners import Runner
 from google.adk.sessions.in_memory_session_service import InMemorySessionService
 from google.genai.types import Content, Part
+
 
 def invoke_critic_agent(evaluation_prompt: str) -> str:
     """

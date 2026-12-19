@@ -2,15 +2,31 @@
 name = "adk-stats-agent-demo-v2"
 version = "0.1.0"
 description = "Native ADK Multi-Agent Statistical Analysis System"
+requires-python = ">=3.11"
 dependencies = [
     "pandas",
+    "numpy",
     "scikit-learn",
     "statsmodels",
     "xgboost",
     "scipy",
     "pyarrow",
     "fastparquet",
-    "google-adk",
+    "google-adk>=1.0.0,<2.0.0",
     "python-dotenv",
     "duckdb>=1.5.2",
 ]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.8",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"

@@ -1,9 +1,11 @@
 pandas
+numpy
 scikit-learn
 statsmodels
 xgboost
 scipy
 pyarrow
 fastparquet
-google-adk
+google-adk>=1.0.0,<2.0.0
 python-dotenv
+duckdb>=1.5.2
